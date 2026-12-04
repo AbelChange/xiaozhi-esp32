@@ -1059,6 +1059,29 @@ class BuildOptionTests(unittest.TestCase):
                 self.assertEqual(model, expected)
                 self.assertIn(f"CONFIG_SR_WN_{expected.upper()}=y", options)
 
+    def test_custom_multinet_wake_word_uses_s3_model_and_display(self):
+        model, options, symbols = build._wake_word_sdkconfig_options(
+            "custom", "esp32s3",
+            custom_word="ni hao zhou jie lun",
+            custom_display="你好周杰伦",
+        )
+        self.assertEqual(model, "custom")
+        self.assertIn("CONFIG_USE_CUSTOM_WAKE_WORD=y", options)
+        self.assertIn('CONFIG_CUSTOM_WAKE_WORD="ni hao zhou jie lun"', options)
+        self.assertIn('CONFIG_CUSTOM_WAKE_WORD_DISPLAY="你好周杰伦"', options)
+        self.assertIn("CONFIG_SR_MN_CN_MULTINET7_QUANT=y", options)
+        self.assertEqual(symbols, ["CONFIG_USE_CUSTOM_WAKE_WORD", "CONFIG_SR_MN_CN_MULTINET7_QUANT"])
+
+    def test_custom_wake_word_rejects_other_targets_and_invalid_pinyin(self):
+        with self.assertRaisesRegex(ValueError, "ESP32-S3"):
+            build._wake_word_sdkconfig_options(
+                "custom", "esp32c6", custom_word="ni hao", custom_display="你好"
+            )
+        with self.assertRaisesRegex(ValueError, "lowercase pinyin"):
+            build._wake_word_sdkconfig_options(
+                "custom", "esp32s3", custom_word="ni_hao", custom_display="你好"
+            )
+
     def test_wake_word_disabled_selects_no_model(self):
         model, options, symbols = build._wake_word_sdkconfig_options(
             "disabled",
@@ -1804,6 +1827,8 @@ class CliTests(unittest.TestCase):
             create_zip=False,
             language=None,
             wake_word=None,
+            custom_wake_word=None,
+            custom_wake_word_display=None,
             build_options=None,
             idf_version=(6, 0, 2),
         )
