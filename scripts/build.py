@@ -328,6 +328,9 @@ def _board_supports_wake_word(
 def _wake_word_sdkconfig_options(
     wake_word: str,
     target: str,
+    *,
+    custom_word: Optional[str] = None,
+    custom_display: Optional[str] = None,
 ) -> tuple[str, list[str], list[str]]:
     """Map a wake-word model to implementation and model Kconfig options."""
     normalized = wake_word.strip().casefold().replace("-", "_")
@@ -352,6 +355,22 @@ def _wake_word_sdkconfig_options(
     if normalized == "disabled":
         options.append("CONFIG_WAKE_WORD_DISABLED=y")
         return normalized, options, ["CONFIG_WAKE_WORD_DISABLED"]
+
+    if normalized == "custom":
+        if target != "esp32s3":
+            raise ValueError("Custom MultiNet wake words require ESP32-S3")
+        if not custom_word or not re.fullmatch(r"[a-z]+(?: [a-z]+)*", custom_word):
+            raise ValueError("--custom-wake-word must be lowercase pinyin separated by spaces")
+        if not custom_display or any(char in custom_display for char in '"\\\n\r'):
+            raise ValueError("--custom-wake-word-display must be nonempty plain text")
+        options.extend((
+            "CONFIG_USE_CUSTOM_WAKE_WORD=y",
+            f'CONFIG_CUSTOM_WAKE_WORD="{custom_word}"',
+            f'CONFIG_CUSTOM_WAKE_WORD_DISPLAY="{custom_display}"',
+            "CONFIG_SR_MN_CN_MULTINET7_QUANT=y",
+            "CONFIG_SEND_WAKE_WORD_DATA=y",
+        ))
+        return normalized, options, ["CONFIG_USE_CUSTOM_WAKE_WORD", "CONFIG_SR_MN_CN_MULTINET7_QUANT"]
 
     if target not in _ESP_WAKE_WORD_TARGETS | _AFE_WAKE_WORD_TARGETS:
         raise ValueError(f"Wake-word selection is not supported for target {target}")
@@ -1528,6 +1547,8 @@ def build_board(
     create_zip: bool = False,
     language: Optional[str] = None,
     wake_word: Optional[str] = None,
+    custom_wake_word: Optional[str] = None,
+    custom_wake_word_display: Optional[str] = None,
     build_options: Optional[dict[str, object]] = None,
     idf_version: tuple[int, int, int] = (6, 0, 0),
 ) -> None:
@@ -1633,7 +1654,11 @@ def build_board(
             selected_wake_word,
             wake_word_options,
             wake_word_symbols,
-        ) = _wake_word_sdkconfig_options(requested_wake_word, target)
+        ) = _wake_word_sdkconfig_options(
+            requested_wake_word, target,
+            custom_word=custom_wake_word,
+            custom_display=custom_wake_word_display,
+        )
         if selected_wake_word != "disabled" and not wake_word_supported:
             raise ValueError(
                 f"Wake-word detection is disabled or unsupported for {final_name!r}; "
@@ -1795,6 +1820,8 @@ def main(argv: Optional[list[str]] = None) -> None:
             "for zh-CN/zh-TW and hiesp otherwise; disabled on unsupported boards"
         ),
     )
+    parser.add_argument("--custom-wake-word", help="Pinyin for --wake-word custom")
+    parser.add_argument("--custom-wake-word-display", help="Display text for --wake-word custom")
     parser.add_argument(
         "--build-options-json",
         metavar="JSON",
@@ -1924,6 +1951,10 @@ def main(argv: Optional[list[str]] = None) -> None:
         parser.error("--name cannot be combined with board 'all'")
     if board_type_input == "all" and args.build_options_json:
         parser.error("--build-options-json cannot be combined with board 'all'")
+    if (args.custom_wake_word or args.custom_wake_word_display) and args.wake_word != "custom":
+        parser.error("--custom-wake-word and --custom-wake-word-display require --wake-word custom")
+    if args.wake_word == "custom" and not (args.custom_wake_word and args.custom_wake_word_display):
+        parser.error("--wake-word custom requires both custom wake word options")
 
     parsed_build_options: Optional[dict[str, object]] = None
     if args.build_options_json is not None:
@@ -1976,6 +2007,8 @@ def main(argv: Optional[list[str]] = None) -> None:
             create_zip=args.zip,
             language=args.language,
             wake_word=args.wake_word,
+            custom_wake_word=args.custom_wake_word,
+            custom_wake_word_display=args.custom_wake_word_display,
             build_options=parsed_build_options,
             idf_version=idf_version,
         )
